@@ -18,6 +18,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Select the catalogued Terraform 1.16.3
+        shell: bash
+        run: |
+          if [ -x /opt/terraform/1.16.3/terraform ]; then
+            printf '%s\n' /opt/terraform/1.16.3 >> "$GITHUB_PATH"
+          fi
       - name: Validate graph and frozen provider identities
         run: |
           set -euo pipefail
