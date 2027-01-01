@@ -17,7 +17,7 @@ SAMPLES_PER_BATCH=40
 MAX_BATCHES=12
 BATCH_INTERVAL=300
 CHECK_CONSOLE=1
-CONTEXT="${XCSH_CONTEXT:-f5-sales-demo}"
+LOGIN_PROFILE="${XCSH_LOGIN_PROFILE:-f5-sales-demo}"
 AZURE_SUBSCRIPTION=""
 
 die() {
@@ -52,8 +52,8 @@ while [ "$#" -gt 0 ]; do
     BATCH_INTERVAL="${2:?--batch-interval needs a value}"
     shift 2
     ;;
-  --context)
-    CONTEXT="${2:?--context needs a value}"
+  --login-profile)
+    LOGIN_PROFILE="${2:?--login-profile needs a value}"
     shift 2
     ;;
   --subscription)
@@ -103,19 +103,27 @@ TF=(terraform "-chdir=${TERRAFORM_DIR}")
 tf_raw() { "${TF[@]}" output -raw "$1"; }
 tf_json() { "${TF[@]}" output -json "$1"; }
 
-# Resolve the XC credential exactly as the capture harness does. A token on the
-# command line is intentionally unsupported because it would enter shell history
-# and process listings.
-API_URL="${XCSH_API_URL:-}"
-API_TOKEN="${XCSH_API_TOKEN:-}"
-if [ -z "$API_URL" ] || [ -z "$API_TOKEN" ]; then
-  context_file="${HOME}/.config/xcsh/contexts/${CONTEXT}.json"
-  [ -f "$context_file" ] || die "no XC environment credential and no context at $context_file"
-  [ -n "$API_URL" ] || API_URL=$(jq -r '.apiUrl // empty' "$context_file")
-  [ -n "$API_TOKEN" ] || API_TOKEN=$(jq -r '.apiToken // empty' "$context_file")
-fi
-[ -n "$API_URL" ] || die "could not resolve the XC API URL"
-[ -n "$API_TOKEN" ] || die "could not resolve the XC API token"
+# Resolve either an explicit environment pair or the selected saved profile.
+resolve_xc_login_profile() {
+  local selector=$1 profile
+  API_URL=${XCSH_API_URL:-}
+  API_TOKEN=${XCSH_API_TOKEN:-}
+  if [ -n "$API_URL" ] && [ -n "$API_TOKEN" ]; then
+    return 0
+  fi
+  # Resolve the endpoint and token as a pair, so credentials stay with their origin.
+  [ -z "$API_URL" ] && [ -z "$API_TOKEN" ] || return 1
+  case "$selector" in
+  "" | -*) return 1 ;;
+  esac
+  command -v xcsh >/dev/null 2>&1 || return 1
+  profile=$(xcsh login export "$selector" --include-token 2>/dev/null |
+    jq -ec 'select(.tokensMasked == false) | .profiles | select(length == 1) | .[0]') || return 1
+  API_URL=$(jq -er '.apiUrl | strings | select(length > 0 and (test("[\r\n]") | not))' <<<"$profile") || return 1
+  API_TOKEN=$(jq -er '.apiToken | strings | select(length > 0 and (test("[\r\n]") | not))' <<<"$profile") || return 1
+}
+
+resolve_xc_login_profile "$LOGIN_PROFILE" || die "Set both XCSH_API_URL and XCSH_API_TOKEN, or use --login-profile with current xcsh."
 
 api_get() {
   local url=$1
